@@ -7,3 +7,4 @@ allure-pytest
 black
 flake8
 isort
+pytest-xdist
