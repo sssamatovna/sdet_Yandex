@@ -1,7 +1,7 @@
 import logging
 import allure
 import requests
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -15,6 +15,22 @@ class YandexDiskEndpoints:
     RESOURCES = "/v1/disk/resources"
     RESTORE = "/v1/disk/trash/resources/restore"
 
+class ResourceCopySuccess(BaseModel):
+    name: str
+    mime_type: str = Field(alias="mime_type")
+    media_type: str = Field(alias="media_type")
+
+    # Новый формат для Pydantic v2 вместо class Config
+    model_config = ConfigDict(populate_by_name=True)
+
+class ResourceErrorResponse(BaseModel):
+    error: str
+    message: str
+    description: str
+
+class ResourceDownloadLink(BaseModel):
+    href: str
+    method: str
 
 # =====================================================================
 # 2. PYDANTIC МОДЕЛИ ВАЛИДАЦИИ (Защита от Bad practices)
@@ -63,6 +79,52 @@ class YandexDiskClient:
         with allure.step(f"{method} {endpoint}"):
             response = self.session.request(method, url, **kwargs)
             return response
+
+    @allure.step("Получить ссылку на загрузку файла")
+    def get_upload_link(self, disk_path: str) -> requests.Response:
+        """GET /v1/disk/resources/upload"""
+        return self._send_request(
+            method="GET",
+            endpoint=f"{YandexDiskEndpoints.RESOURCES}/upload",
+            params={"path": disk_path, "overwrite": "true"}
+        )
+
+    @allure.step("Загрузить файл по ссылке")
+    def upload_file(self, upload_url: str, file_content: str) -> requests.Response:
+        """PUT запрос на внешний URL Яндекса (выполняется без базового метода авторизации Диска)"""
+        return requests.put(upload_url, data=file_content.encode('utf-8'))
+
+    @allure.step("Копировать ресурс")
+    def copy_resource(self, from_path: str, to_path: str) -> requests.Response:
+        """POST /v1/disk/resources/copy"""
+        return self._send_request(
+            method="POST",
+            endpoint=f"{YandexDiskEndpoints.RESOURCES}/copy",
+            params={"from": from_path, "path": to_path, "overwrite": "false"}
+        )
+
+    @allure.step("Получить ссылку на скачивание файла")
+    def get_download_link(self, disk_path: str) -> requests.Response:
+        """GET /v1/disk/resources/download"""
+        return self._send_request(
+            method="GET",
+            endpoint=f"{YandexDiskEndpoints.RESOURCES}/download",
+            params={"path": disk_path}
+        )
+
+    @allure.step("Скачать контент файла")
+    def download_file(self, download_url: str) -> requests.Response:
+        """GET запрос на внешний URL для скачивания контента"""
+        return requests.get(download_url)
+
+    @allure.step("Получить метаданные ресурса")
+    def get_resource_meta(self, disk_path: str) -> requests.Response:
+        """GET /v1/disk/resources"""
+        return self._send_request(
+            method="GET",
+            endpoint=YandexDiskEndpoints.RESOURCES,
+            params={"path": disk_path}
+        )
 
     @allure.step("Получить информацию о диске")
     def get_disk_info(self) -> requests.Response:

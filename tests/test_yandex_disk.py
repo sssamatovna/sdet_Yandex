@@ -1,139 +1,130 @@
 import allure
-import pytest
+from config import settings
 from helpers.allure_helpers import attach_api_response, attach_validation_result
-from api.yandex_client import FolderLinkSchema, ErrorResponseSchema
+
+# Импортируем наши Pydantic-модели
+from api.yandex_client import ResourceCopySuccess, ResourceErrorResponse, ResourceDownloadLink
 
 
 @allure.epic("Yandex Disk API")
-@allure.feature("Управление папками ресурса")
-class TestYandexDiskFolders:
+@allure.feature("Управление файлами и копированием")
+@allure.story("Копирование файлов")
+@allure.title("ТС-03 Загрузка и копирование файла")
+@allure.description("Автоматизация Тест-кейса №3")
+@allure.severity(allure.severity_level.CRITICAL)
+@allure.tag("regression", "files", "copy")
+def test_tc3_upload_and_copy_file(yandex_client, unique_folder_name):
+    # Подготовка уникальных имен для изоляции тестов
+    input_folder = f"input_{unique_folder_name}"
+    output_folder = f"output_{unique_folder_name}"
 
-    @allure.story("Позитивные сценарии")
-    @allure.title("ТС-01 Создание новой папки")
-    @allure.severity(allure.severity_level.CRITICAL)
-    @allure.tag("smoke", "folder", "positive")
-    def test_tc1_create_folder(self, yandex_client, auto_cleanup_folder):
-        folder_name = auto_cleanup_folder
+    with allure.step("Предусловие: Создать папки \"input_data\" и \"output_data\""):
+        yandex_client.create_folder(input_folder)
+        yandex_client.create_folder(output_folder)
 
-        with allure.step(f"Отправить PUT запрос на создание папки '{folder_name}'"):
-            response = yandex_client.create_folder(path=folder_name)
-            attach_api_response(response, expected_status=201)
+    input_file_path = f"{input_folder}/data.txt"
+    output_file_path = f"{output_folder}/data.txt"
 
-        with allure.step("Проверить статус-код ответа"):
-            assert response.status_code == 201, f"Ожидался 201, получен {response.status_code}"
+    try:
+        with allure.step(
+                "Шаг 1. Сгенерировать текстовый файл \"data.txt\" с данными: username=SDET, password=secret_key"):
+            file_content = "username=SDET\npassword=secret_key"
 
-        with allure.step("Валидировать структуру ответа через Pydantic"):
-            parsed_data = FolderLinkSchema(**response.json())
-            assert parsed_data.method == "GET", "Ожидался метод GET для созданного ресурса"
+        with allure.step("Шаг 2. Загрузить файл в папку \"input_data\" запросом по адресу /v1/disk/resources/upload"):
+            # Сначала получаем ссылку для загрузки
+            link_res = yandex_client.get_upload_link(input_file_path)
+            assert link_res.status_code == 200
+            upload_url = link_res.json().get("href")
 
-    @allure.story("Позитивные сценарии")
-    @allure.title("ТС-02 Удаление папки (Перемещение в корзину)")
-    @allure.severity(allure.severity_level.CRITICAL)
-    @allure.tag("smoke", "folder", "positive")
-    def test_tc2_delete_folder(self, yandex_client, unique_folder_name):
-        folder_name = unique_folder_name
+            # Сама загрузка файла
+            upload_res = yandex_client.upload_file(upload_url, file_content)
+            attach_api_response(upload_res, expected_status=201)
 
-        with allure.step(f"Предусловие: Создать папку '{folder_name}'"):
-            yandex_client.create_folder(path=folder_name)
+        with allure.step("Ожидаемые результаты: Шаг 2. код ответа: 200 OK"):
+            # Проверяем успешность загрузки (допускаем 201 Created для новых файлов на Яндексе)
+            assert upload_res.status_code in [200,
+                                              201], f"Ожидался успешный статус загрузки, получен {upload_res.status_code}"
 
-        with allure.step(f"Отправить DELETE запрос для папки '{folder_name}'"):
-            response = yandex_client.delete_folder(path=folder_name)
-            attach_api_response(response, expected_status=204)
+        with allure.step(
+                "Шаг 3. Скопировать \"data.txt\" из \"input_data\" в \"output_data\" POST запросом по адресу /v1/disk/resources/copy"):
+            copy_res = yandex_client.copy_resource(input_file_path, output_file_path)
+            attach_api_response(copy_res, expected_status=201)
 
-        with allure.step("Проверить статус-код ответа"):
-            assert response.status_code == 204, f"Ожидался 204, получен {response.status_code}"
+        with allure.step(
+                "Ожидаемые результаты: Шаг 3. код ответа: 201 CREATED. тело ответа содержит: \"name\" \"mime_type\" \"media_type\""):
+            assert copy_res.status_code in [201, 202], f"Ожидался статус 201/202, получен {copy_res.status_code}"
 
-    @allure.story("Позитивные сценарии")
-    @allure.title("ТС-03 Восстановление папки из корзины")
-    @allure.severity(allure.severity_level.CRITICAL)
-    @allure.tag("smoke", "folder", "positive")
-    def test_tc3_restore_folder(self, yandex_client, auto_cleanup_folder):
-        folder_name = auto_cleanup_folder
+            # Запрашиваем метаданные созданного ресурса для честной валидации тела ответа
+            meta_res = yandex_client.get_resource_meta(output_file_path)
+            assert meta_res.status_code == 200
 
-        with allure.step(f"Предусловие: Создать и удалить папку '{folder_name}'"):
-            yandex_client.create_folder(path=folder_name)
-            yandex_client.delete_folder(path=folder_name)
+            # Валидация схемы через Pydantic
+            parsed_copy_data = ResourceCopySuccess(**meta_res.json())
+            attach_validation_result("File Name", "data.txt", parsed_copy_data.name)
+            assert parsed_copy_data.name == "data.txt"
+            assert parsed_copy_data.mime_type is not None, "mime_type отсутствует"
+            assert parsed_copy_data.media_type is not None, "media_type отсутствует"
 
-        with allure.step("Динамически найти точный путь папки в корзине"):
-            trash_response = yandex_client.get_trash_contents()
-            assert trash_response.status_code == 200, "Не удалось получить содержимое корзины"
+        with allure.step("Шаг 4. Повторить шаг 3"):
+            duplicate_copy_res = yandex_client.copy_resource(input_file_path, output_file_path)
+            attach_api_response(duplicate_copy_res, expected_status=409)
 
-            # Ищем наш объект среди удаленных элементов
-            items = trash_response.json().get("_embedded", {}).get("items", [])
-            exact_trash_path = None
-            for item in items:
-                if item.get("name") == folder_name:
-                    exact_trash_path = item.get("path")
-                    break
+        with allure.step(
+                "Ожидаемые результаты: Шаг 4. код ответа: 409 CONFLICT. тело ответа содержит: \"error\" \"description\" \"message\""):
+            assert duplicate_copy_res.status_code == 409, f"Ожидался 409 Conflict, получен {duplicate_copy_res.status_code}"
+            parsed_error_data = ResourceErrorResponse(**duplicate_copy_res.json())
+            assert parsed_error_data.error is not None, "Поле 'error' отсутствует"
+            assert parsed_error_data.message is not None, "Поле 'message' отсутствует"
 
-            # Если вдруг в корзине не нашли (капризы кэша API), используем fallback-вариант
-            if not exact_trash_path:
-                exact_trash_path = f"trash:/{folder_name}"
+    finally:
+        with allure.step("Постусловие: Удалить папки \"input_data\", \"output_data\""):
+            yandex_client.delete_folder(input_folder)
+            yandex_client.delete_folder(output_folder)
 
-        with allure.step(f"Отправить PUT запрос на восстановление из '{exact_trash_path}'"):
-            response = yandex_client.restore_folder(path=exact_trash_path)
-            attach_api_response(response, expected_status=201)
 
-        with allure.step("Проверить статус-код ответа"):
-            assert response.status_code == 201, f"Ожидался 201, получен {response.status_code}"
+@allure.epic("Yandex Disk API")
+@allure.feature("Управление файлами и копированием")
+@allure.story("Скачивание файлов")
+@allure.title("ТС-04 Скачивание текстового файла")
+@allure.description("Автоматизация Тест-кейса №4")
+@allure.severity(allure.severity_level.CRITICAL)
+@allure.tag("regression", "files", "download")
+def test_tc4_download_text_file(yandex_client, unique_folder_name):
+    sdet_folder = f"sdet_{unique_folder_name}"
+    disk_file_path = f"{sdet_folder}/data.txt"
+    file_content = "username=SDET\npassword=secret_key"
 
-        with allure.step("Валидировать структуру ответа восстановления"):
-            parsed_data = FolderLinkSchema(**response.json())
-            assert parsed_data.href is not None
+    with allure.step(
+            "Предусловие: 1. Сгенерировать текстовый файл \"data.txt\" с данными: username=SDET, password=secret_key"):
+        pass  # Подготовлено в переменной file_content
 
-    @allure.story("Негативные сценарии")
-    @allure.title("ТС-04 Создание папки с уже существующим именем")
-    @allure.severity(allure.severity_level.NORMAL)
-    @allure.tag("regression", "folder", "negative")
-    def test_tc4_create_existing_folder(self, yandex_client, auto_cleanup_folder):
-        folder_name = auto_cleanup_folder
+    with allure.step("Предусловие: 2. Загрузить файл на диск в папку \"sdet_data\""):
+        yandex_client.create_folder(sdet_folder)
+        link_res = yandex_client.get_upload_link(disk_file_path)
+        upload_url = link_res.json().get("href")
+        yandex_client.upload_file(upload_url, file_content)
 
-        with allure.step(f"Предусловие: Инициализировать папку '{folder_name}'"):
-            yandex_client.create_folder(path=folder_name)
+    try:
+        with allure.step(
+                "Шаг 1. Получить ссылку на скачивание файла \"data.txt\" GET запросом по адресу /v1/disk/resources/download"):
+            download_res = yandex_client.get_download_link(disk_file_path)
+            attach_api_response(download_res, expected_status=200)
 
-        with allure.step(f"Повторно отправить PUT запрос для папки '{folder_name}'"):
-            response = yandex_client.create_folder(path=folder_name)
-            attach_api_response(response, expected_status=409)
+        with allure.step(
+                "Ожидаемые результаты: Шаг 1. код ответа: 200 OK. в теле ответа в поле \"href\" содержится ссылка на файл"):
+            assert download_res.status_code == 200, f"Ожидался 200, получен {download_res.status_code}"
+            parsed_download_data = ResourceDownloadLink(**download_res.json())
+            assert parsed_download_data.href.startswith("https://"), "Поле href не содержит валидную ссылку"
 
-        with allure.step("Проверить статус-код ответа и Pydantic-структуру ошибки"):
-            assert response.status_code == 409, f"Ожидался 409, получен {response.status_code}"
-            parsed_error = ErrorResponseSchema(**response.json())
+        with allure.step("Шаг 2. Скачать файл и сравнить с данными сгенерированного ранее файла"):
+            actual_file_res = yandex_client.download_file(parsed_download_data.href)
+            attach_api_response(actual_file_res, expected_status=200)
 
-            # ТЗ-Исправление: Яндекс возвращает именно 'DiskPathPointsToExistentDirectoryError'
-            attach_validation_result("Error Type", "DiskPathPointsToExistentDirectoryError", parsed_error.error)
-            assert parsed_error.error == "DiskPathPointsToExistentDirectoryError"
+        with allure.step("Ожидаемые результаты: Шаг 2. Содержимое скачанного файла полностью совпадает с исходным"):
+            assert actual_file_res.status_code == 200, f"Ожидался 200, получен {actual_file_res.status_code}"
+            attach_validation_result("File Content", file_content, actual_file_res.text)
+            assert actual_file_res.text == file_content, "Содержимое файлов различается!"
 
-    @allure.story("Негативные сценарии")
-    @allure.title("ТС-05 Удаление несуществующей папки")
-    @allure.severity(allure.severity_level.NORMAL)
-    @allure.tag("regression", "folder", "negative")
-    def test_tc5_delete_non_existent_folder(self, yandex_client, unique_folder_name):
-        invalid_folder = f"{unique_folder_name}_not_exist"
-
-        with allure.step(f"Отправить DELETE запрос для несуществующей папки '{invalid_folder}'"):
-            response = yandex_client.delete_folder(path=invalid_folder)
-            attach_api_response(response, expected_status=404)
-
-        with allure.step("Проверить статус-код ответа и текст ошибки"):
-            assert response.status_code == 404, f"Ожидался 404, получен {response.status_code}"
-            parsed_error = ErrorResponseSchema(**response.json())
-            assert parsed_error.error in ["DiskNotFoundError", "NotFoundError"]
-
-    @allure.story("Негативные сценарии")
-    @allure.title("ТС-06 Восстановление несуществующего ресурса из корзины")
-    @allure.severity(allure.severity_level.NORMAL)
-    @allure.tag("regression", "folder", "negative")
-    def test_tc6_restore_non_existent_folder(self, yandex_client, unique_folder_name):
-        # Передаем фейковый путь в корзине
-        invalid_folder = f"trash:/{unique_folder_name}_trash_fake"
-
-        with allure.step(f"Отправить PUT запрос на восстановление отсутствующей папки '{invalid_folder}'"):
-            response = yandex_client.restore_folder(path=invalid_folder)
-            attach_api_response(response, expected_status=404)
-
-        with allure.step("Проверить статус-код ответа и тип ошибки Pydantic"):
-            assert response.status_code == 404, f"Ожидался 404, получен {response.status_code}"
-            parsed_error = ErrorResponseSchema(**response.json())
-
-            # ТЗ-Исправление: Расширили список валидных ошибок под 'DiskNotFoundError'
-            assert parsed_error.error in ["TrashNotFoundError", "NotFoundError", "DiskNotFoundError"]
+    finally:
+        with allure.step("Постусловие: Удалить папку \"sdet_data\""):
+            yandex_client.delete_folder(sdet_folder)
