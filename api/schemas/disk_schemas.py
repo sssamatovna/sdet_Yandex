@@ -1,9 +1,47 @@
 from pydantic import BaseModel, Field, ConfigDict
 from typing import Optional
 
-# ===============
-# СХЕМЫ ДЛЯ D6
-# ===============
+# =====================================================================
+# JSON SCHEMA ДЛЯ ТС-05 (Задание D7)
+# Вынесена в самый верх, чтобы Pydantic не путал её с полями моделей!
+# =====================================================================
+RESOURCES_FOLDER_SCHEMA = {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "FolderInfoResponse",
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        "path": {"type": "string"},
+        "type": {"type": "string", "enum": ["dir"]},
+        "_embedded": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "path": {"type": "string"},
+                            "type": {"type": "string"},
+                            "mime_type": {"type": "string"}
+                        },
+                        "required": ["name", "path", "type"]
+                    }
+                },
+                "limit": {"type": "integer"},
+                "offset": {"type": "integer"}
+            },
+            "required": ["items", "limit", "offset"]
+        }
+    },
+    "required": ["name", "path", "type"]
+}
+
+
+# =====================================================================
+# СХЕМЫ ДЛЯ ТС-03 И ТС-04 (Новые автотесты)
+# =====================================================================
 
 class ResourceCopySuccess(BaseModel):
     name: str
@@ -24,9 +62,9 @@ class ResourceDownloadLink(BaseModel):
     method: str
 
 
-# =============================
-# СХЕМЫ ИЗ ПРЕДЫДУЩИХ ЗАДАНИЙ
-# =============================
+# =====================================================================
+# СХЕМЫ ИЗ ПРЕДЫДУЩИХ ЗАДАНИЙ (Для сохранения обратной совместимости)
+# =====================================================================
 
 class UserSchema(BaseModel):
     login: str

@@ -103,3 +103,16 @@ class YandexDiskClient:
     def get_trash_contents(self) -> requests.Response:
         """GET /v1/disk/trash/resources"""
         return self._send_request("GET", "/v1/disk/trash/resources")
+
+    @allure.step("Получить список файлов на Диске")
+    def get_files_list(self, limit: int = 20, media_type: str = None) -> requests.Response:
+        """GET /v1/disk/resources/files"""
+        params = {"limit": limit}
+        if media_type:
+            params["media_type"] = media_type
+
+        return self._send_request(
+            method="GET",
+            endpoint=f"{YandexDiskEndpoints.RESOURCES}/files",
+            params=params
+        )

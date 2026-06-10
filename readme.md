@@ -125,7 +125,7 @@ allure serve allure-results
 <details>
   <summary><strong>📈 Обзор выполнения тестов (кликни, чтобы развернуть)</strong></summary>
   
-  ![Обзор отчета Allure](screenshot/allure_overview.png)
+  ![Обзор отчета Allure](screenshot/.png)
 </details>
 
 <details>
