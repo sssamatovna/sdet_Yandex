@@ -2,8 +2,7 @@ import allure
 from config import settings
 from helpers.allure_helpers import attach_api_response, attach_validation_result
 
-# Импортируем наши Pydantic-модели
-from api.yandex_client import ResourceCopySuccess, ResourceErrorResponse, ResourceDownloadLink
+from api.schemas.disk_schemas import ResourceCopySuccess, ResourceErrorResponse, ResourceDownloadLink
 
 
 @allure.epic("Yandex Disk API")

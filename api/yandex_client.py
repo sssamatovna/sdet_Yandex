@@ -1,7 +1,6 @@
 import logging
 import allure
 import requests
-from pydantic import BaseModel, Field, ConfigDict
 from config import settings
 
 logger = logging.getLogger(__name__)
@@ -15,54 +14,9 @@ class YandexDiskEndpoints:
     RESOURCES = "/v1/disk/resources"
     RESTORE = "/v1/disk/trash/resources/restore"
 
-class ResourceCopySuccess(BaseModel):
-    name: str
-    mime_type: str = Field(alias="mime_type")
-    media_type: str = Field(alias="media_type")
-
-    # Новый формат для Pydantic v2 вместо class Config
-    model_config = ConfigDict(populate_by_name=True)
-
-class ResourceErrorResponse(BaseModel):
-    error: str
-    message: str
-    description: str
-
-class ResourceDownloadLink(BaseModel):
-    href: str
-    method: str
 
 # =====================================================================
-# 2. PYDANTIC МОДЕЛИ ВАЛИДАЦИИ (Защита от Bad practices)
-# =====================================================================
-class UserSchema(BaseModel):
-    login: str
-    display_name: str
-
-
-class DiskResponseSchema(BaseModel):
-    """Схема для информации о диске"""
-    user: UserSchema
-    total_space: int = Field(default=0)
-    used_space: int = Field(default=0)
-
-
-class FolderLinkSchema(BaseModel):
-    """Схема для успешных ответов (201 Created) при создании/восстановлении"""
-    href: str
-    method: str
-    templated: bool = Field(default=False)
-
-
-class ErrorResponseSchema(BaseModel):
-    """Схема для валидации любых ошибок API (401, 404, 409)"""
-    error: str
-    description: str
-    message: str
-
-
-# =====================================================================
-# 3. API-КЛИЕНТ
+# 2. API-КЛИЕНТ
 # =====================================================================
 class YandexDiskClient:
     def __init__(self, token=None):
